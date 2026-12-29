@@ -119,11 +119,23 @@ let dasTimer = { left: null, right: null };
 let arrTimer = { left: null, right: null };
 let gravityAccum = 0, lastFrame = performance.now();
 
+// Two-click PB reset confirmation state
+let pendingPbResetMode = null;
+let pbResetTimeout = null;
+
 // Replay playback state
 let playbackSession = null;
 let playbackIndex = 0;
 let playbackPlaying = false;
 let playbackTimer = null;
+
+function clearPendingPbReset() {
+  pendingPbResetMode = null;
+  clearTimeout(pbResetTimeout);
+  pbResetTimeout = null;
+  const btn = document.getElementById('reset-pb');
+  if (btn) btn.textContent = 'Reset Mode PB';
+}
 
 function readPersonalBests() {
   try {
@@ -147,10 +159,27 @@ function resetActiveModePersonalBest() {
   const mode = document.getElementById('mode').value;
   const all = readPersonalBests();
   if (!(mode in all)) {
+    clearPendingPbReset();
     bannerText = `No saved personal best for ${PRESETS[mode].tag}.`;
     updateHud();
     return;
   }
+
+  if (pendingPbResetMode !== mode) {
+    clearPendingPbReset();
+    pendingPbResetMode = mode;
+    const btn = document.getElementById('reset-pb');
+    if (btn) btn.textContent = `Confirm Reset ${PRESETS[mode].tag}?`;
+    bannerText = `Click Reset Mode PB again within 4s to clear ${PRESETS[mode].tag} PB.`;
+    pbResetTimeout = setTimeout(() => {
+      clearPendingPbReset();
+      updateHud();
+    }, 4000);
+    updateHud();
+    return;
+  }
+
+  clearPendingPbReset();
   delete all[mode];
   writePersonalBests(all);
   pbRecordedForRun = false;
@@ -307,6 +336,7 @@ function loadReplaySession(parsed, message = 'Replay loaded.') {
   if (parsed.mode && PRESETS[parsed.mode]) {
     document.getElementById('mode').value = parsed.mode;
   }
+  clearPendingPbReset();
   renderPersonalBests();
   renderPlaybackStep(0);
   bannerText = message;
@@ -680,6 +710,7 @@ function applyPreset(mode) {
 }
 
 function resetGame() {
+  clearPendingPbReset();
   stopPlaybackTimer();
   playbackSession = null;
   playbackIndex = 0;
