@@ -1,0 +1,6 @@
+{
+  "appId": "com.sixtoast.tetrochess",
+  "appName": "TetroChess",
+  "webDir": "web",
+  "bundledWebRuntime": false
+}

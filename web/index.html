@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TetroChess — Tetris Trainer</title>
+  <style>
+    :root { --bg: #0b0f17; --panel: #131b2b; --text: #e6edf7; --muted: #8fa3bf; --accent: #38bdf8; }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin: 0; background: var(--bg); color: var(--text); display: grid; place-items: center; min-height: 100vh; padding: 16px; }
+    .app { display: grid; grid-template-columns: 180px 300px 240px; gap: 16px; max-width: 780px; width: 100%; }
+    .panel { background: var(--panel); border: 1px solid #22304a; border-radius: 12px; padding: 14px; }
+    canvas { width: 100%; height: auto; background: #070a10; border-radius: 8px; display: block; border: 1px solid #263552; }
+    h1 { font-size: 1.15rem; margin: 0 0 6px; }
+    .muted { color: var(--muted); font-size: 0.85rem; }
+    .stat { display: flex; justify-content: space-between; margin: 8px 0; font-size: 0.92rem; }
+    .drill { padding: 8px; border-radius: 8px; background: #0d1422; margin-top: 8px; border: 1px solid #1e2c45; }
+    button { width: 100%; margin-top: 10px; padding: 10px; border: 0; border-radius: 8px; background: var(--accent); color: #05121d; font-weight: 700; cursor: pointer; }
+    @media (max-width: 760px) { .app { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div class="panel">
+      <h1>TetroChess</h1>
+      <div class="muted">Chess.com-style Tetris Lab</div>
+      <div class="stat"><span>Hold</span><strong id="hold">-</strong></div>
+      <div class="stat"><span>Mode</span><strong>Sprint 40L</strong></div>
+      <div class="stat"><span>DAS / ARR</span><strong>133 / 10ms</strong></div>
+      <button id="restart">New Drill Run</button>
+    </div>
+    <div class="panel">
+      <canvas id="board" width="300" height="600"></canvas>
+    </div>
+    <div class="panel">
+      <strong>Telemetry</strong>
+      <div class="stat"><span>Lines</span><strong id="lines">0 / 40</strong></div>
+      <div class="stat"><span>Pieces</span><strong id="pieces">0</strong></div>
+      <div class="stat"><span>PPS</span><strong id="pps">0.00</strong></div>
+      <div class="stat"><span>Accuracy</span><strong id="acc">100%</strong></div>
+      <div class="drill">
+        <strong>Active Curriculum</strong>
+        <div class="muted" id="drill-name">100-Piece Flat Stack</div>
+      </div>
+    </div>
+  </div>
+  <script src="app.js"></script>
+</body>
+</html>
