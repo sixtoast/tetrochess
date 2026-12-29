@@ -1,6 +1,8 @@
 const COLS = 10, ROWS = 20, TOTAL_ROWS = 24, SIZE = 30;
 const PIECE_ORDER = ['I', 'O', 'T', 'S', 'Z', 'J', 'L'];
 const COLORS = { I:'#22d3ee', O:'#facc15', T:'#c084fc', S:'#4ade80', Z:'#f87171', J:'#60a5fa', L:'#fb923c' };
+const STORAGE_KEY = 'tetrochess.savedReplays.v1';
+const MAX_SAVED_REPLAYS = 12;
 
 const MATRICES = {
   I: [
@@ -121,6 +123,120 @@ let playbackSession = null;
 let playbackIndex = 0;
 let playbackPlaying = false;
 let playbackTimer = null;
+
+function readSavedReplays() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    const parsed = JSON.parse(raw || '[]');
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeSavedReplays(entries) {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(entries.slice(0, MAX_SAVED_REPLAYS)));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function renderSavedReplaysList() {
+  const entries = readSavedReplays();
+  const listEl = document.getElementById('saved-replay-list');
+  document.getElementById('saved-count').textContent = String(entries.length);
+  listEl.innerHTML = '';
+
+  if (entries.length === 0) {
+    const li = document.createElement('li');
+    li.className = 'library-item';
+    li.innerHTML = '<span class="muted">No saved replays yet.</span>';
+    listEl.appendChild(li);
+    return;
+  }
+
+  for (const entry of entries) {
+    const li = document.createElement('li');
+    li.className = 'library-item';
+    const meta = document.createElement('span');
+    const count = entry.session?.placements?.length ?? 0;
+    meta.textContent = `${entry.mode} · ${count}p · ${entry.blunders ?? 0}b`;
+    meta.title = entry.savedAt || entry.id;
+
+    const actions = document.createElement('div');
+    actions.className = 'library-actions';
+
+    const loadBtn = document.createElement('button');
+    loadBtn.textContent = 'Load';
+    loadBtn.addEventListener('click', () => loadReplaySession(entry.session, `Loaded saved ${entry.mode} replay.`));
+
+    const delBtn = document.createElement('button');
+    delBtn.className = 'secondary';
+    delBtn.textContent = '×';
+    delBtn.title = 'Delete saved replay';
+    delBtn.addEventListener('click', () => {
+      const next = readSavedReplays().filter((item) => item.id !== entry.id);
+      writeSavedReplays(next);
+      renderSavedReplaysList();
+      bannerText = 'Deleted saved replay.';
+      updateHud();
+    });
+
+    actions.appendChild(loadBtn);
+    actions.appendChild(delBtn);
+    li.appendChild(meta);
+    li.appendChild(actions);
+    listEl.appendChild(li);
+  }
+}
+
+function saveCurrentReplayLocal() {
+  const session = isPlaybackActive()
+    ? playbackSession
+    : replay.toJSON(document.getElementById('mode').value);
+
+  if (!Array.isArray(session.placements) || session.placements.length === 0) {
+    bannerText = 'Place at least one piece before saving a replay.';
+    updateHud();
+    return;
+  }
+
+  const mode = session.mode || document.getElementById('mode').value;
+  const blunders = replay.findBlunders(session.placements).length;
+  const entry = {
+    id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    mode,
+    savedAt: new Date().toLocaleTimeString(),
+    blunders,
+    session,
+  };
+
+  const existing = readSavedReplays();
+  const ok = writeSavedReplays([entry, ...existing]);
+  renderSavedReplaysList();
+  bannerText = ok ? `Saved ${mode} replay to localStorage.` : 'Storage full — could not save replay.';
+  updateHud();
+}
+
+function loadReplaySession(parsed, message = 'Replay loaded.') {
+  if (!parsed || !Array.isArray(parsed.placements)) {
+    bannerText = 'Invalid replay JSON: missing placements array.';
+    updateHud();
+    return;
+  }
+  stopPlaybackTimer();
+  clearTimers();
+  runCompleted = true;
+  playbackSession = parsed;
+  if (parsed.mode && PRESETS[parsed.mode]) {
+    document.getElementById('mode').value = parsed.mode;
+  }
+  renderPlaybackStep(0);
+  bannerText = message;
+  updateHud();
+}
 
 function isPlaybackActive() {
   return Boolean(playbackSession && Array.isArray(playbackSession.placements));
@@ -252,19 +368,7 @@ function importReplayFromFile(file) {
   reader.onload = () => {
     try {
       const parsed = JSON.parse(String(reader.result || '{}'));
-      if (!Array.isArray(parsed.placements)) {
-        bannerText = 'Invalid replay JSON: missing placements array.';
-        updateHud();
-        return;
-      }
-      stopPlaybackTimer();
-      clearTimers();
-      runCompleted = true;
-      playbackSession = parsed;
-      if (parsed.mode && PRESETS[parsed.mode]) {
-        document.getElementById('mode').value = parsed.mode;
-      }
-      renderPlaybackStep(0);
+      loadReplaySession(parsed, 'Imported replay JSON.');
     } catch {
       bannerText = 'Failed to parse replay JSON.';
       updateHud();
@@ -613,8 +717,11 @@ function updateHud() {
 }
 
 function exportReplayJson() {
-  const mode = document.getElementById('mode').value;
-  const payload = JSON.stringify(replay.toJSON(mode), null, 2);
+  const session = isPlaybackActive()
+    ? playbackSession
+    : replay.toJSON(document.getElementById('mode').value);
+  const mode = session.mode || document.getElementById('mode').value;
+  const payload = JSON.stringify(session, null, 2);
   const blob = new Blob([payload], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
@@ -689,6 +796,7 @@ document.getElementById('finish-review').addEventListener('click', () => {
   renderBlunderReview(true);
   updateHud();
 });
+document.getElementById('save-replay').addEventListener('click', saveCurrentReplayLocal);
 document.getElementById('export-replay').addEventListener('click', exportReplayJson);
 document.getElementById('import-replay-btn').addEventListener('click', () => {
   document.getElementById('import-replay-file').click();
@@ -704,5 +812,6 @@ document.getElementById('pb-play').addEventListener('click', togglePlaybackPlay)
 document.getElementById('pb-next').addEventListener('click', () => { stopPlaybackTimer(); renderPlaybackStep(playbackIndex + 1); });
 document.getElementById('pb-exit').addEventListener('click', exitPlayback);
 
+renderSavedReplaysList();
 resetGame();
 requestAnimationFrame(loop);
