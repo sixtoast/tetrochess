@@ -134,7 +134,10 @@ function clearPendingPbReset() {
   clearTimeout(pbResetTimeout);
   pbResetTimeout = null;
   const btn = document.getElementById('reset-pb');
-  if (btn) btn.textContent = 'Reset Mode PB';
+  if (btn) {
+    btn.textContent = 'Reset Mode PB';
+    btn.classList.remove('confirm-armed');
+  }
 }
 
 function readPersonalBests() {
@@ -169,7 +172,10 @@ function resetActiveModePersonalBest() {
     clearPendingPbReset();
     pendingPbResetMode = mode;
     const btn = document.getElementById('reset-pb');
-    if (btn) btn.textContent = `Confirm Reset ${PRESETS[mode].tag}?`;
+    if (btn) {
+      btn.textContent = `Confirm Reset ${PRESETS[mode].tag}?`;
+      btn.classList.add('confirm-armed');
+    }
     bannerText = `Click Reset Mode PB again within 4s to clear ${PRESETS[mode].tag} PB.`;
     pbResetTimeout = setTimeout(() => {
       clearPendingPbReset();
