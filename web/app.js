@@ -91,8 +91,8 @@ class BrowserReplayRecorder {
       timestampMs: Math.round(performance.now() - this.startMs),
     });
   }
-  findBlunders() {
-    return this.records.filter((p) => p.finesseFault || (p.tSpin && p.linesCleared === 0));
+  findBlunders(records = this.records) {
+    return records.filter((p) => p.finesseFault || (p.tSpin && p.linesCleared === 0));
   }
   toJSON(mode) {
     return {
@@ -115,6 +115,163 @@ let keysHeld = { left: false, right: false, down: false };
 let dasTimer = { left: null, right: null };
 let arrTimer = { left: null, right: null };
 let gravityAccum = 0, lastFrame = performance.now();
+
+// Replay playback state
+let playbackSession = null;
+let playbackIndex = 0;
+let playbackPlaying = false;
+let playbackTimer = null;
+
+function isPlaybackActive() {
+  return Boolean(playbackSession && Array.isArray(playbackSession.placements));
+}
+
+function stopPlaybackTimer() {
+  clearInterval(playbackTimer);
+  playbackTimer = null;
+  playbackPlaying = false;
+  document.getElementById('pb-play').textContent = 'Play';
+}
+
+function buildBoardAtPlacement(session, targetIndex) {
+  const simBoard = Array.from({ length: TOTAL_ROWS }, () => Array(COLS).fill(null));
+  const placements = session.placements || [];
+  const clamped = Math.max(0, Math.min(placements.length, targetIndex));
+  let simLines = 0;
+  let simPieces = 0;
+  let simFaults = 0;
+
+  for (let i = 0; i < clamped; i++) {
+    const p = placements[i];
+    const type = COLORS[p.piece] ? p.piece : 'T';
+    const rot = ((Number(p.rot) % 4) + 4) % 4;
+    const m = MATRICES[type][rot];
+    for (let r = 0; r < 4; r++) {
+      for (let c = 0; c < 4; c++) {
+        if (m[r][c]) {
+          const ny = Number(p.y) + r;
+          const nx = Number(p.x) + c;
+          if (ny >= 0 && ny < TOTAL_ROWS && nx >= 0 && nx < COLS) {
+            simBoard[ny][nx] = type;
+          }
+        }
+      }
+    }
+    let cleared = 0;
+    for (let r = TOTAL_ROWS - 1; r >= 0; r--) {
+      if (simBoard[r].every(Boolean)) {
+        simBoard.splice(r, 1);
+        simBoard.unshift(Array(COLS).fill(null));
+        cleared += 1;
+        r += 1;
+      }
+    }
+    simLines += cleared;
+    simPieces += 1;
+    if (p.finesseFault) simFaults += 1;
+  }
+
+  return { simBoard, simLines, simPieces, simFaults, lastPlacement: placements[clamped - 1] || null };
+}
+
+function renderPlaybackStep(index) {
+  if (!isPlaybackActive()) return;
+  const placements = playbackSession.placements;
+  playbackIndex = Math.max(0, Math.min(placements.length, index));
+  const { simBoard, simLines, simPieces, simFaults, lastPlacement } = buildBoardAtPlacement(playbackSession, playbackIndex);
+  board = simBoard;
+  current = null;
+  lines = simLines;
+  pieces = simPieces;
+  finesseFaults = simFaults;
+
+  const blunders = replay.findBlunders(placements);
+  document.getElementById('playback-pos').textContent = `${playbackIndex} / ${placements.length}`;
+  document.getElementById('blunder-count').textContent = String(blunders.length);
+  document.getElementById('review-summary').textContent = `Playback (${playbackSession.mode || 'replay'}): step ${playbackIndex} of ${placements.length}.`;
+
+  const listEl = document.getElementById('blunder-list');
+  listEl.innerHTML = '';
+  if (blunders.length === 0) {
+    const li = document.createElement('li');
+    li.className = 'clean';
+    li.textContent = 'No finesse faults or wasted T-spins in replay.';
+    listEl.appendChild(li);
+  } else {
+    for (const b of blunders.slice().reverse()) {
+      const li = document.createElement('li');
+      const reasons = [];
+      if (b.finesseFault) reasons.push('finesse fault');
+      if (b.tSpin && b.linesCleared === 0) reasons.push('wasted T-spin');
+      li.textContent = `#${b.index + 1} ${b.piece} @ (${b.x},${b.y}) — ${reasons.join(', ')}`;
+      li.addEventListener('click', () => {
+        stopPlaybackTimer();
+        renderPlaybackStep(b.index + 1);
+      });
+      listEl.appendChild(li);
+    }
+  }
+
+  bannerText = lastPlacement
+    ? `Replay #${lastPlacement.index + 1}: ${lastPlacement.piece} @ (${lastPlacement.x},${lastPlacement.y}) rot ${lastPlacement.rot}`
+    : 'Replay start (step 0)';
+  render();
+  updateHud();
+}
+
+function togglePlaybackPlay() {
+  if (!isPlaybackActive()) return;
+  if (playbackPlaying) {
+    stopPlaybackTimer();
+    return;
+  }
+  if (playbackIndex >= playbackSession.placements.length) {
+    renderPlaybackStep(0);
+  }
+  playbackPlaying = true;
+  document.getElementById('pb-play').textContent = 'Pause';
+  playbackTimer = setInterval(() => {
+    if (playbackIndex >= playbackSession.placements.length) {
+      stopPlaybackTimer();
+      return;
+    }
+    renderPlaybackStep(playbackIndex + 1);
+  }, 350);
+}
+
+function exitPlayback() {
+  stopPlaybackTimer();
+  playbackSession = null;
+  playbackIndex = 0;
+  document.getElementById('playback-pos').textContent = '0 / 0';
+  resetGame();
+}
+
+function importReplayFromFile(file) {
+  const reader = new FileReader();
+  reader.onload = () => {
+    try {
+      const parsed = JSON.parse(String(reader.result || '{}'));
+      if (!Array.isArray(parsed.placements)) {
+        bannerText = 'Invalid replay JSON: missing placements array.';
+        updateHud();
+        return;
+      }
+      stopPlaybackTimer();
+      clearTimers();
+      runCompleted = true;
+      playbackSession = parsed;
+      if (parsed.mode && PRESETS[parsed.mode]) {
+        document.getElementById('mode').value = parsed.mode;
+      }
+      renderPlaybackStep(0);
+    } catch {
+      bannerText = 'Failed to parse replay JSON.';
+      updateHud();
+    }
+  };
+  reader.readAsText(file);
+}
 
 function getHandling() {
   return {
@@ -163,7 +320,7 @@ function spawnPiece(forcedType = null) {
 }
 
 function moveHorizontal(dir) {
-  if (!current || runCompleted) return false;
+  if (!current || runCompleted || isPlaybackActive()) return false;
   if (!collides(current.type, current.rot, current.x + dir, current.y)) {
     current.x += dir;
     placementKeys += 1;
@@ -174,7 +331,7 @@ function moveHorizontal(dir) {
 }
 
 function rotatePiece(delta) {
-  if (!current || runCompleted) return;
+  if (!current || runCompleted || isPlaybackActive()) return;
   const from = current.rot;
   const to = (from + delta + 4) % 4;
   const key = `${from}>${to}`;
@@ -212,6 +369,7 @@ function ghostY() {
 }
 
 function renderBlunderReview(finalized = false) {
+  if (isPlaybackActive()) return;
   const blunders = replay.findBlunders();
   const mode = document.getElementById('mode').value;
   const goal = PRESETS[mode].goal;
@@ -298,14 +456,14 @@ function lockPiece() {
 }
 
 function hardDrop() {
-  if (!current || runCompleted) return;
+  if (!current || runCompleted || isPlaybackActive()) return;
   current.y = ghostY();
   placementKeys += 1;
   lockPiece();
 }
 
 function swapHold() {
-  if (!current || !canHold || runCompleted) return;
+  if (!current || !canHold || runCompleted || isPlaybackActive()) return;
   const prev = hold;
   hold = current.type;
   canHold = false;
@@ -341,6 +499,10 @@ function applyPreset(mode) {
 }
 
 function resetGame() {
+  stopPlaybackTimer();
+  playbackSession = null;
+  playbackIndex = 0;
+  document.getElementById('playback-pos').textContent = '0 / 0';
   clearTimers();
   replay.reset();
   board = Array.from({ length: TOTAL_ROWS }, () => Array(COLS).fill(null));
@@ -374,7 +536,7 @@ function clearTimers() {
 
 function startDas(dir) {
   const name = dir === -1 ? 'left' : 'right';
-  if (keysHeld[name] || runCompleted) return;
+  if (keysHeld[name] || runCompleted || isPlaybackActive()) return;
   keysHeld[name] = true;
   moveHorizontal(dir);
   const { das, arr } = getHandling();
@@ -437,15 +599,15 @@ function updateHud() {
   const acc = Math.round(Math.max(0, Math.min(100, finPct * 0.75 + (b2b ? 15 : 5))));
 
   document.getElementById('hold').textContent = hold || '-';
-  document.getElementById('queue').textContent = bag.slice(0, 3).join(' ');
+  document.getElementById('queue').textContent = bag ? bag.slice(0, 3).join(' ') : '-';
   document.getElementById('goal').textContent = `${cfg.goal} Lines`;
   document.getElementById('lines').textContent = String(lines);
   document.getElementById('pieces').textContent = String(pieces);
-  document.getElementById('pps').textContent = pps.toFixed(2);
+  document.getElementById('pps').textContent = isPlaybackActive() ? 'REPLAY' : pps.toFixed(2);
   document.getElementById('b2b').textContent = `${b2b} / ${combo}`;
   document.getElementById('finesse').textContent = `${finPct.toFixed(1)}%`;
   document.getElementById('acc').textContent = String(acc);
-  document.getElementById('drill-tag').textContent = cfg.tag;
+  document.getElementById('drill-tag').textContent = isPlaybackActive() ? 'REPLAY LAB' : cfg.tag;
   document.getElementById('drill-desc').textContent = cfg.desc;
   document.getElementById('banner').textContent = bannerText;
 }
@@ -470,7 +632,7 @@ function loop(now) {
   const { sdf } = getHandling();
   const stepMs = keysHeld.down ? Math.max(25, 750 / sdf) : 750;
   gravityAccum += dt;
-  if (!runCompleted && gravityAccum >= stepMs) {
+  if (!runCompleted && !isPlaybackActive() && gravityAccum >= stepMs) {
     gravityAccum = 0;
     if (current && !collides(current.type, current.rot, current.x, current.y + 1)) {
       current.y += 1;
@@ -485,6 +647,12 @@ function loop(now) {
 
 document.addEventListener('keydown', (e) => {
   if (e.repeat) return;
+  if (isPlaybackActive()) {
+    if (e.key === 'ArrowLeft') { stopPlaybackTimer(); renderPlaybackStep(playbackIndex - 1); }
+    if (e.key === 'ArrowRight') { stopPlaybackTimer(); renderPlaybackStep(playbackIndex + 1); }
+    if (e.code === 'Space') { e.preventDefault(); togglePlaybackPlay(); }
+    return;
+  }
   if (e.key === 'ArrowLeft' || e.key === 'a') startDas(-1);
   if (e.key === 'ArrowRight' || e.key === 'd') startDas(1);
   if (e.key === 'ArrowDown' || e.key === 's') keysHeld.down = true;
@@ -515,11 +683,26 @@ document.querySelectorAll('.touch-pad button').forEach(btn => {
 document.getElementById('mode').addEventListener('change', resetGame);
 document.getElementById('restart').addEventListener('click', resetGame);
 document.getElementById('finish-review').addEventListener('click', () => {
+  if (isPlaybackActive()) return;
   runCompleted = true;
   bannerText = 'Run finalized for blunder review.';
   renderBlunderReview(true);
   updateHud();
 });
 document.getElementById('export-replay').addEventListener('click', exportReplayJson);
+document.getElementById('import-replay-btn').addEventListener('click', () => {
+  document.getElementById('import-replay-file').click();
+});
+document.getElementById('import-replay-file').addEventListener('change', (e) => {
+  const file = e.target.files?.[0];
+  if (file) importReplayFromFile(file);
+  e.target.value = '';
+});
+document.getElementById('pb-start').addEventListener('click', () => { stopPlaybackTimer(); renderPlaybackStep(0); });
+document.getElementById('pb-prev').addEventListener('click', () => { stopPlaybackTimer(); renderPlaybackStep(playbackIndex - 1); });
+document.getElementById('pb-play').addEventListener('click', togglePlaybackPlay);
+document.getElementById('pb-next').addEventListener('click', () => { stopPlaybackTimer(); renderPlaybackStep(playbackIndex + 1); });
+document.getElementById('pb-exit').addEventListener('click', exitPlayback);
+
 resetGame();
 requestAnimationFrame(loop);
