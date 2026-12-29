@@ -1,0 +1,8 @@
+{
+  "name": "tetrochess",
+  "compatibility_date": "2026-12-29",
+  "assets": {
+    "directory": "./web",
+    "not_found_handling": "single-page-application"
+  }
+}
