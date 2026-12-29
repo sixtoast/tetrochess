@@ -40,7 +40,7 @@ const MATRICES = {
     [[1,0,0,0],[1,1,1,0],[0,0,0,0],[0,0,0,0]],
     [[0,1,1,0],[0,1,0,0],[0,1,0,0],[0,0,0,0]],
     [[0,0,0,0],[1,1,1,0],[0,0,1,0],[0,0,0,0]],
-    [[0,1,0,0],[0,1,0,0],[1,1,0,0],[0,0,0,0]],
+    [[0,1,0,0],[1,1,0,0],[0,1,0,0],[0,0,0,0]],
   ],
   L: [
     [[0,0,1,0],[1,1,1,0],[0,0,0,0],[0,0,0,0]],
@@ -141,6 +141,22 @@ function writePersonalBests(data) {
   } catch {
     // Ignore storage quota errors
   }
+}
+
+function resetActiveModePersonalBest() {
+  const mode = document.getElementById('mode').value;
+  const all = readPersonalBests();
+  if (!(mode in all)) {
+    bannerText = `No saved personal best for ${PRESETS[mode].tag}.`;
+    updateHud();
+    return;
+  }
+  delete all[mode];
+  writePersonalBests(all);
+  pbRecordedForRun = false;
+  renderPersonalBests();
+  bannerText = `Reset personal bests for ${PRESETS[mode].tag}.`;
+  updateHud();
 }
 
 function getCurrentMetrics() {
@@ -849,6 +865,7 @@ document.querySelectorAll('.touch-pad button').forEach(btn => {
 
 document.getElementById('mode').addEventListener('change', resetGame);
 document.getElementById('restart').addEventListener('click', resetGame);
+document.getElementById('reset-pb').addEventListener('click', resetActiveModePersonalBest);
 document.getElementById('finish-review').addEventListener('click', () => {
   if (isPlaybackActive()) return;
   runCompleted = true;
