@@ -2,6 +2,7 @@ const COLS = 10, ROWS = 20, TOTAL_ROWS = 24, SIZE = 30;
 const PIECE_ORDER = ['I', 'O', 'T', 'S', 'Z', 'J', 'L'];
 const COLORS = { I:'#22d3ee', O:'#facc15', T:'#c084fc', S:'#4ade80', Z:'#f87171', J:'#60a5fa', L:'#fb923c' };
 const STORAGE_KEY = 'tetrochess.savedReplays.v1';
+const PB_STORAGE_KEY = 'tetrochess.personalBests.v1';
 const MAX_SAVED_REPLAYS = 12;
 
 const MATRICES = {
@@ -111,7 +112,7 @@ const canvas = document.getElementById('board');
 const ctx = canvas.getContext('2d');
 const replay = new BrowserReplayRecorder();
 
-let board, bag, current, hold, canHold, lines, pieces, combo, b2b, startTime, bannerText, runCompleted;
+let board, bag, current, hold, canHold, lines, pieces, combo, b2b, startTime, bannerText, runCompleted, pbRecordedForRun;
 let placementKeys, finesseFaults, lastActionRotate, lastKickIdx;
 let keysHeld = { left: false, right: false, down: false };
 let dasTimer = { left: null, right: null };
@@ -123,6 +124,63 @@ let playbackSession = null;
 let playbackIndex = 0;
 let playbackPlaying = false;
 let playbackTimer = null;
+
+function readPersonalBests() {
+  try {
+    const raw = localStorage.getItem(PB_STORAGE_KEY);
+    const parsed = JSON.parse(raw || '{}');
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function writePersonalBests(data) {
+  try {
+    localStorage.setItem(PB_STORAGE_KEY, JSON.stringify(data));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function getCurrentMetrics() {
+  const elapsed = Math.max((performance.now() - startTime) / 1000, 0.1);
+  const pps = Number((pieces / elapsed).toFixed(2));
+  const finPct = Math.max(0, Math.min(100, ((Math.max(pieces, 1) - finesseFaults) / Math.max(pieces, 1)) * 100));
+  const acc = Math.round(Math.max(0, Math.min(100, finPct * 0.75 + (b2b ? 15 : 5))));
+  return { pps, finPct, acc };
+}
+
+function recordPersonalBestForRun(force = false) {
+  if (isPlaybackActive() || pieces === 0) return;
+  if (pbRecordedForRun && !force) return;
+  const mode = document.getElementById('mode').value;
+  const { pps, acc } = getCurrentMetrics();
+  const all = readPersonalBests();
+  const prev = all[mode] || { pps: 0, lines: 0, accuracy: 0 };
+  const improved = pps > prev.pps || lines > prev.lines || acc > prev.accuracy;
+
+  all[mode] = {
+    pps: Math.max(prev.pps || 0, pps),
+    lines: Math.max(prev.lines || 0, lines),
+    accuracy: Math.max(prev.accuracy || 0, acc),
+    updatedAt: new Date().toISOString(),
+  };
+  writePersonalBests(all);
+  pbRecordedForRun = true;
+  renderPersonalBests();
+  return improved;
+}
+
+function renderPersonalBests() {
+  const mode = document.getElementById('mode').value;
+  const cfg = PRESETS[mode];
+  const pb = readPersonalBests()[mode] || { pps: 0, lines: 0, accuracy: 0 };
+  document.getElementById('pb-mode-label').textContent = cfg.tag;
+  document.getElementById('pb-pps').textContent = Number(pb.pps || 0).toFixed(2);
+  document.getElementById('pb-lines').textContent = String(pb.lines || 0);
+  document.getElementById('pb-acc').textContent = String(pb.accuracy || 0);
+}
 
 function readSavedReplays() {
   try {
@@ -233,6 +291,7 @@ function loadReplaySession(parsed, message = 'Replay loaded.') {
   if (parsed.mode && PRESETS[parsed.mode]) {
     document.getElementById('mode').value = parsed.mode;
   }
+  renderPersonalBests();
   renderPlaybackStep(0);
   bannerText = message;
   updateHud();
@@ -417,6 +476,7 @@ function spawnPiece(forcedType = null) {
   lastActionRotate = false;
   lastKickIdx = -1;
   if (collides(type, 0, x, y)) {
+    recordPersonalBestForRun();
     bannerText = 'Top-out! Reviewing run...';
     renderBlunderReview(true);
     resetGame();
@@ -551,7 +611,8 @@ function lockPiece() {
   const mode = document.getElementById('mode').value;
   if (lines >= PRESETS[mode].goal) {
     runCompleted = true;
-    bannerText = `Goal cleared! Post-run blunder review ready.`;
+    const improved = recordPersonalBestForRun();
+    bannerText = improved ? 'Goal cleared! New personal best saved.' : 'Goal cleared! Post-run blunder review ready.';
     renderBlunderReview(true);
     return;
   }
@@ -620,11 +681,13 @@ function resetGame() {
   b2b = 0;
   finesseFaults = 0;
   runCompleted = false;
+  pbRecordedForRun = false;
   bannerText = 'Drill started';
   startTime = performance.now();
   const mode = document.getElementById('mode').value;
   applyPreset(mode);
   spawnPiece();
+  renderPersonalBests();
   renderBlunderReview(false);
   updateHud();
 }
@@ -697,10 +760,7 @@ function render() {
 function updateHud() {
   const mode = document.getElementById('mode').value;
   const cfg = PRESETS[mode];
-  const elapsed = Math.max((performance.now() - startTime) / 1000, 0.1);
-  const pps = pieces / elapsed;
-  const finPct = Math.max(0, Math.min(100, ((Math.max(pieces, 1) - finesseFaults) / Math.max(pieces, 1)) * 100));
-  const acc = Math.round(Math.max(0, Math.min(100, finPct * 0.75 + (b2b ? 15 : 5))));
+  const { pps, finPct, acc } = getCurrentMetrics();
 
   document.getElementById('hold').textContent = hold || '-';
   document.getElementById('queue').textContent = bag ? bag.slice(0, 3).join(' ') : '-';
@@ -792,7 +852,8 @@ document.getElementById('restart').addEventListener('click', resetGame);
 document.getElementById('finish-review').addEventListener('click', () => {
   if (isPlaybackActive()) return;
   runCompleted = true;
-  bannerText = 'Run finalized for blunder review.';
+  const improved = recordPersonalBestForRun();
+  bannerText = improved ? 'Run finalized! New personal best saved.' : 'Run finalized for blunder review.';
   renderBlunderReview(true);
   updateHud();
 });
